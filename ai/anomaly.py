@@ -360,7 +360,81 @@ def cmd_evaluate(args):
     if args.plot:
         plot_confusion(tp, fp, tn, fn, os.path.join(REPO, "results", "confusion_matrix.png"))
         print(f"  -> {os.path.join(REPO, 'results', 'confusion_matrix.png')}")
+
+    # --- Balayage du seuil : precision / rappel / F1 selon le seuil de decision ---
+    # Montre le compromis fausses alertes / detections : un seuil bas detecte tout
+    # mais multiplie les fausses alertes, un seuil haut fait l'inverse.
+    sweep = sweep_thresholds(windows, scores, intervals)
+    print()
+    print("  Balayage du seuil (precision / rappel / F1) :")
+    print("    seuil | prec. | rappel |  F1  | fausses alertes")
+    for r in sweep:
+        if int(round(r["threshold"] * 100)) % 10 == 0:      # 0.1, 0.2, ... 0.9
+            print(f"     {r['threshold']:.2f} |  {r['precision']:.2f} |  "
+                  f"{r['recall']:.2f}  | {r['f1']:.2f} |  {r['fp']}")
+    best = max(sweep, key=lambda r: (r["f1"], r["recall"]))
+    print(f"  Meilleur F1 = {best['f1']:.2f} au seuil {best['threshold']:.2f} "
+          f"(rappel {best['recall']:.2f}, precision {best['precision']:.2f}).")
+    print(f"  Seuil operationnel retenu pour Grafana : {thr:.2f} "
+          f"(rappel prioritaire pour une detection d'intrusion).")
+    sweep_out = os.path.join(REPO, "results", "threshold_sweep.json")
+    with open(sweep_out, "w") as fh:
+        json.dump(sweep, fh, indent=2)
+    print(f"  -> {sweep_out}")
+    if args.plot:
+        plot_pr_threshold(sweep, thr, os.path.join(REPO, "results", "pr_threshold.png"))
+        print(f"  -> {os.path.join(REPO, 'results', 'pr_threshold.png')}")
     return 0
+
+
+def sweep_thresholds(windows, scores, intervals, start=0.05, stop=0.95, step=0.05):
+    """Calcule (tp, fp, tn, fn) + precision/rappel/F1 pour une plage de seuils."""
+    rows = []
+    t = start
+    while t <= stop + 1e-9:
+        tp = fp = tn = fn = 0
+        for w, s in zip(windows, scores):
+            truth = is_attack_window(w["window_start"], intervals)
+            pred = s > t
+            if truth and pred:
+                tp += 1
+            elif truth and not pred:
+                fn += 1
+            elif not truth and pred:
+                fp += 1
+            else:
+                tn += 1
+        precision = tp / (tp + fp) if (tp + fp) else 0.0
+        recall = tp / (tp + fn) if (tp + fn) else 0.0
+        f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
+        rows.append({"threshold": round(t, 2), "tp": tp, "fp": fp, "tn": tn, "fn": fn,
+                     "precision": round(precision, 3), "recall": round(recall, 3),
+                     "f1": round(f1, 3)})
+        t += step
+    return rows
+
+
+def plot_pr_threshold(sweep, op_thr, out_png):
+    """Trace precision, rappel et F1 en fonction du seuil, avec le seuil retenu."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    t = [r["threshold"] for r in sweep]
+    fig, ax = plt.subplots(figsize=(6, 4.5))
+    ax.plot(t, [r["recall"] for r in sweep], marker="o", label="Rappel", color="#2f9e44")
+    ax.plot(t, [r["precision"] for r in sweep], marker="s", label="Precision", color="#1971c2")
+    ax.plot(t, [r["f1"] for r in sweep], marker="^", label="F1", color="#e8590c")
+    ax.axvline(op_thr, color="grey", linestyle=":", label=f"seuil retenu {op_thr:.2f}")
+    ax.set_xlabel("Seuil du score d'anomalie")
+    ax.set_ylabel("Valeur")
+    ax.set_ylim(0, 1.05)
+    ax.set_title("Precision / rappel / F1 selon le seuil de decision")
+    ax.legend(loc="center left")
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(out_png, dpi=130)
+    plt.close(fig)
 
 
 def plot_confusion(tp, fp, tn, fn, out_png):

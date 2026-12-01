@@ -1,9 +1,11 @@
 # MODELE : monitoring/grafana/provisioning/alerting/contactpoints.yml est
 # genere par "make monitor-up" (monitoring/render-contactpoints.py + monitoring/.env) et n'est pas commite.
+# Le point de contact "twin-admins" notifie Telegram (toujours) et, si ALERT_EMAIL
+# est renseigne dans monitoring/.env, l'e-mail de secours (cahier des charges 4.5 : Telegram OU e-mail).
 apiVersion: 1
 contactPoints:
   - orgId: 1
-    name: telegram-twin
+    name: twin-admins
     receivers:
       - uid: telegram-twin
         type: telegram
@@ -12,10 +14,18 @@ contactPoints:
           chatid: "${TELEGRAM_CHAT_ID}"
           parse_mode: HTML
         disableResolveMessage: false
+      # EMAIL_START
+      - uid: email-twin
+        type: email
+        settings:
+          addresses: "${ALERT_EMAIL}"
+          singleEmail: true
+        disableResolveMessage: false
+      # EMAIL_END
 
 policies:
   - orgId: 1
-    receiver: telegram-twin
+    receiver: twin-admins
     group_by: ['alertname']
     group_wait: 5s
     group_interval: 30s
